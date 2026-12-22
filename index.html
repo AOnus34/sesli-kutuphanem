@@ -7,6 +7,26 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon-192.png" type="image/png">
 <meta name="sk-local-token" content="__LOCAL_TTS_TOKEN__">
+<meta name="referrer" content="no-referrer">
+<script>
+// Read the short-lived local pairing secret before loading any third-party scripts.
+const skWebAddress = location.origin === 'https://aonus34.github.io' && /^\/sesli-kutuphanem\/(?:index\.html)?$/.test(location.pathname);
+const skWebDesktop = skWebAddress && !(/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || navigator.userAgentData?.mobile);
+const skBridgeToken = (() => {
+  if (!skWebDesktop) return '';
+  const storageKey = 'sk_loopback_pairing_v1';
+  let token = '';
+  const match = location.hash.match(/^#sk-local=([A-Za-z0-9_-]{43})$/);
+  if(match){
+    token = match[1];
+    try { sessionStorage.setItem(storageKey, token); } catch {}
+    history.replaceState(history.state, '', location.pathname + location.search);
+  }else{
+    try { token = sessionStorage.getItem(storageKey) || ''; } catch {}
+  }
+  return /^[A-Za-z0-9_-]{43}$/.test(token) ? token : '';
+})();
+</script>
 <style>
 :root{--navy:#142b55;--blue:#315cc8;--pale:#eef2ff;--ink:#17233d;--muted:#68748d;--line:#dfe5f2}
 *{box-sizing:border-box}body{margin:0;background:#f5f7fc;color:var(--ink);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
@@ -518,6 +538,7 @@ body.reader-dark{--surface:#271e31;--surface-raised:#32263e;--paper:#211c29;--pa
  <div class="cloud-actions" style="margin-bottom:13px">
    <button id="previewVoice" type="button" class="secondary" hidden>Sesi ön dinle</button>
    <button id="modelRefresh" type="button" class="secondary" hidden>Sesleri kontrol et</button>
+   <button id="connectWebEngine" type="button" class="secondary" hidden>Yazgı’yı bağla</button>
  </div>
  <label for="speed">Okuma hızı: <b id="speedVal">1.00×</b></label>
  <input id="speed" type="range" min=".65" max="2" step=".05" value="1">
@@ -1303,8 +1324,16 @@ document.addEventListener('visibilitychange',()=>{
 
 
 // Local neural TTS (Yazgi and Chatterbox). The existing browser speech remains available.
-const localTtsToken = document.querySelector('meta[name="sk-local-token"]')?.content || '';
-const isLocalServer = location.hostname === '127.0.0.1' && /^[A-Za-z0-9_-]{40,}$/.test(localTtsToken);
+const embeddedTtsToken = document.querySelector('meta[name="sk-local-token"]')?.content || '';
+const isNativeLocal = location.hostname === '127.0.0.1' && /^[A-Za-z0-9_-]{40,}$/.test(embeddedTtsToken);
+const isPairedWeb = skWebDesktop && !!skBridgeToken;
+const localTtsToken = isNativeLocal ? embeddedTtsToken : skBridgeToken;
+const isLocalServer = isNativeLocal || isPairedWeb;
+const localApiBase = isPairedWeb ? 'http://127.0.0.1:8765' : '';
+const localApiOptions = isPairedWeb ? {credentials:'omit',targetAddressSpace:'loopback',referrerPolicy:'no-referrer'} : {};
+function localApiFetch(path, options = {}){
+  return fetch(localApiBase + path,{...localApiOptions,...options});
+}
 let engineStatus = {yazgi:false,chatterbox:false};
 let localAudio = null, localAudioUrl = '', aiController = null, aiFetching = false;
 let aiVersion = 0, aiPreview = false, aiPrefetch = null;
@@ -1360,7 +1389,9 @@ function engineUI(){
   $('chatterboxToneBox').hidden=engine!=='chatterbox';
   $('previewVoice').hidden=engine==='browser';
   $('modelRefresh').hidden=!isLocalServer;
-  if(!isLocalServer)modelNotice(browserSpeechSupported?"Web sürümünde cihazın sesleri kullanılır. Yazgı şu an bilgisayar sürümünde çalışıyor.":"Bu tarayıcı seslendirmeyi desteklemiyor. Kitapları okuyabilirsin; ses için güncel bir tarayıcı dene.");
+  $('connectWebEngine').hidden=!skWebDesktop || engineStatus.yazgi || engineStatus.chatterbox;
+  if(skWebDesktop && !isPairedWeb)modelNotice("Yazgı için bilgisayardaki Web_Baslat.bat dosyasını çalıştır. Motor zaten açıksa Yazgı’yı bağla düğmesine bas. Aksi halde cihaz sesi kullanılır.");
+  else if(!isLocalServer)modelNotice(browserSpeechSupported?"Telefon ve web sürümünde cihazın sesleri kullanılır.":"Bu tarayıcı seslendirmeyi desteklemiyor. Kitapları okuyabilirsin; ses için güncel bir tarayıcı dene.");
   else if(engine==='yazgi')modelNotice("Yazgı: sesler bu bilgisayarda üretilir. İlk ses isteğinde model indirilebilir.");
   else if(engine==='chatterbox')modelNotice("Chatterbox V3: bu bilgisayarda çalışır. İlk indirme ve ses üretimi daha uzun sürebilir.");
   else if(!engineStatus.yazgi || !engineStatus.chatterbox)modelNotice("Yeni ses motoru kurmak için klasördeki ilgili kurulum dosyasını çalıştır.");
@@ -1381,7 +1412,7 @@ function changeEngineOrVoice(){
 async function refreshEngines(autoSelect=false){
   if(!isLocalServer){engineUI();return}
   try{
-    const res=await fetch('/api/engines',{headers:{'X-SK-Token':localTtsToken},cache:'no-store'});
+    const res=await localApiFetch('/api/engines',{headers:{'X-SK-Token':localTtsToken},cache:'no-store'});
     if(!res.ok)throw Error('Yerel ses hizmeti yanıt vermedi.');
     const result=await res.json();
     engineStatus={yazgi:!!result.engines?.yazgi,chatterbox:!!result.engines?.chatterbox};
@@ -1392,7 +1423,7 @@ async function refreshEngines(autoSelect=false){
     engineUI();
   }catch(e){
     engineStatus={yazgi:false,chatterbox:false};
-    engineUI();modelNotice('Yerel ses hizmetine ulaşılamadı. Baslat.bat dosyasını yeniden aç.');
+    engineUI();modelNotice(skWebDesktop?'Yazgı bağlantısı kurulamadı. Web_Baslat.bat açık mı? Bu site için yerel bağlantı iznini kontrol et ve Yazgı’yı bağla düğmesine bas.':'Yerel ses hizmetine ulaşılamadı. Baslat.bat dosyasını yeniden aç.');
   }
 }
 
@@ -1404,7 +1435,7 @@ function localRequest(text, controller){
   };
   const key=JSON.stringify(body);
   const request=async()=>{
-    const res=await fetch('/api/speak',{
+    const res=await localApiFetch('/api/speak',{
       method:'POST',headers:{'Content-Type':'application/json','X-SK-Token':localTtsToken},
       body:key,signal:controller.signal,cache:'no-store'
     });
@@ -1621,6 +1652,12 @@ $('chatterboxTone').onchange=changeEngineOrVoice;
 $('voice').onchange=changeEngineOrVoice;
 $('previewVoice').onclick=previewVoice;
 $('modelRefresh').onclick=()=>refreshEngines();
+$('connectWebEngine').onclick=()=>{
+  if(!skWebDesktop)return;
+  if(typeof saveOnLeave==='function')saveOnLeave();
+  cancelReading();
+  location.assign('http://127.0.0.1:8765/web-connect');
+};
 engineUI();refreshEngines(true);
 
 $('jumpPage').onclick=jumpToUnit;$('play').onclick=speak;$('stop').onclick=()=>{saveReading();cancelReading();isPaused=false;readingActivity=false;$('play').textContent='▶ Başlat';setStatus('Okuma durduruldu.')};$('back').onclick=rewindReading;$('speed').oninput=changeSpeed;$('search').oninput=render;$('pronunciations').value=localStorage.getItem('sk_pronunciations')||'';$('savePron').onclick=()=>{localStorage.setItem('sk_pronunciations',$('pronunciations').value);setStatus('Telaffuz düzeltmeleri bu tarayıcıya kaydedildi. Yeni okumalarda uygulanacak.');};
