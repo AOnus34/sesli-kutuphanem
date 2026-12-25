@@ -469,7 +469,7 @@ body.reader-dark{--surface:#271e31;--surface-raised:#32263e;--paper:#211c29;--pa
  </div>
  <div id="cloudPanel" hidden>
   <div class="cloud-toolbar">
-   <h2 style="margin:0">Yandex Disk</h2>
+   <h2 id="cloudHeading" style="margin:0">Yandex Disk</h2>
    <div class="cloud-actions">
     <button id="cloudConnect" type="button">Yandex'e bağlan</button>
     <button id="cloudRefresh" class="secondary" type="button" hidden>Yenile</button>
@@ -498,7 +498,7 @@ body.reader-dark{--surface:#271e31;--surface-raised:#32263e;--paper:#211c29;--pa
    <div class="cloud-list" id="cloudItems"></div>
    <button class="secondary cloud-more" id="cloudMore" type="button" hidden>Daha fazla göster</button>
   </div>
-  <div class="note">Yalnızca PDF ve EPUB kitapları ve klasörler gösterilir. Kitapların Yandex Disk'te kalır; seçtiğin dosya okumak için geçici olarak tarayıcıya alınır.</div>
+  <div class="note" id="cloudNote">Yalnızca PDF ve EPUB kitapları ve klasörler gösterilir. Kitapların Yandex Disk'te kalır; seçtiğin dosya okumak için geçici olarak tarayıcıya alınır.</div>
  </div>
 </section>
 <section class="panel page-viewer" id="pageViewer" aria-label="Okunan kitap sayfası">
@@ -662,7 +662,7 @@ async function readPdf(file){
   }finally{await task.destroy().catch(()=>{});}
 }
 async function readEpub(file){let zip=await JSZip.loadAsync(file),container=await zip.file('META-INF/container.xml').async('text'),xml=new DOMParser().parseFromString(container,'text/xml'),opfPath=xml.querySelector('rootfile').getAttribute('full-path'),opf=await zip.file(opfPath).async('text'),doc=new DOMParser().parseFromString(opf,'text/xml'),base=opfPath.includes('/')?opfPath.slice(0,opfPath.lastIndexOf('/')+1):'',manifest={};doc.querySelectorAll('manifest item').forEach(x=>manifest[x.getAttribute('id')]=x);let coverItem=null;let coverId=doc.querySelector('metadata meta[name="cover"]')?.getAttribute('content');if(coverId)coverItem=manifest[coverId];if(!coverItem)coverItem=[...doc.querySelectorAll('manifest item')].find(x=>(x.getAttribute('properties')||'').split(/\s+/).includes('cover-image'));let cover=null;if(coverItem){let href=coverItem.getAttribute('href'),path=base+decodeURIComponent(href).split('#')[0],entry=zip.file(path);if(entry){let blob=await entry.async('blob'),mime=blob.type||(/\.png$/i.test(path)?'image/png':/\.webp$/i.test(path)?'image/webp':'image/jpeg');cover=await new Promise(resolve=>{let r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>resolve(null);r.readAsDataURL(new Blob([blob],{type:mime}))})}}let refs=[];doc.querySelectorAll('spine itemref').forEach(x=>{let item=manifest[x.getAttribute('idref')],href=item?.getAttribute('href');if(href)refs.push({href,id:item.getAttribute('id')})});let units=[];for(let i=0;i<refs.length;i++){let href=refs[i].href,path=base+decodeURIComponent(href).split('#')[0],entry=zip.file(path);if(!entry)continue;let html=await entry.async('text'),d=new DOMParser().parseFromString(html,'text/html'),text=(d.body.innerText||d.body.textContent||'').trim();if(text)units.push({label:'Bölüm '+(units.length+1),text})}const meta=doc.getElementsByTagNameNS('*','metadata')[0];const metaValue=tag=>cleanMeta(meta?.getElementsByTagNameNS('*',tag)[0]?.textContent);return {text:units.map(x=>x.text).join('\n\n'),cover,units,title:metaValue('title'),author:metaValue('creator')}}
-$('files').onchange=async e=>{const owner=currentAccountId;for(let f of e.target.files){if(!owner||owner!==currentAccountId)break;try{setStatus('Dosya okunuyor: '+f.name);let type=f.name.toLowerCase().endsWith('.pdf')?'pdf':'epub';let result=type==='pdf'?await readPdf(f):await readEpub(f),text=result.text;if(!text.trim())throw Error('Metin bulunamadı. PDF taranmış görüntülerden oluşuyor olabilir.');let b={id:crypto.randomUUID(),progressKey:'local:'+JSON.stringify([f.name,f.size,f.lastModified]),name:f.name,type,text,title:result.title,author:result.author,cover:result.cover,previewSource:result.previewSource||null,units:result.units||[{label:'Metin',text}],lang:detectLang(text.slice(0,3000))};if(owner!==currentAccountId)break;library.push(b);render();choose(b);if(!readingTracked)setStatus('Kitap hazır. Dosya bu oturum boyunca tarayıcıda kullanılacak.')}catch(err){setStatus('Okunamadı: '+err.message)}}e.target.value=''};
+$('files').onchange=async e=>{if(cloudShared||sharedChecking){e.target.value='';return}const owner=currentAccountId;for(let f of e.target.files){if(!owner||owner!==currentAccountId)break;try{setStatus('Dosya okunuyor: '+f.name);let type=f.name.toLowerCase().endsWith('.pdf')?'pdf':'epub';let result=type==='pdf'?await readPdf(f):await readEpub(f),text=result.text;if(!text.trim())throw Error('Metin bulunamadı. PDF taranmış görüntülerden oluşuyor olabilir.');let b={id:crypto.randomUUID(),progressKey:'local:'+JSON.stringify([f.name,f.size,f.lastModified]),name:f.name,type,text,title:result.title,author:result.author,cover:result.cover,previewSource:result.previewSource||null,units:result.units||[{label:'Metin',text}],lang:detectLang(text.slice(0,3000))};if(owner!==currentAccountId)break;library.push(b);render();choose(b);if(!readingTracked)setStatus('Kitap hazır. Dosya bu oturum boyunca tarayıcıda kullanılacak.')}catch(err){setStatus('Okunamadı: '+err.message)}}e.target.value=''};
 function choose(b){
   saveReading();cancelReading();isPaused=false;
   selected=b;units=b.units&&b.units.length?b.units:[{label:'Metin',text:b.text}];
@@ -1008,7 +1008,7 @@ let continuingOwner=null,continuingExpanded=false;
 const continuingCards=new Map();
 function continuingRecords(owner){
   if(!owner)return [];
-  return readLocalRecords(owner).filter(record=>!record.finished&&!record.continueHidden)
+  return readLocalRecords(owner).filter(record=>!record.finished&&!record.continueHidden&&(!cloudShared||!!record.cloud&&sharedPathAllowed(record.cloud.path)))
     .sort((a,b)=>b.updated-a.updated||a.key.localeCompare(b.key));
 }
 // Hiding is a preference on the existing reading record, not a deletion.
@@ -1025,7 +1025,7 @@ function setContinueHidden(owner,key,hidden){
   return true;
 }
 function dismissContinuingBook(owner,key){
-  if(!owner||owner!==currentAccountId||cloudBusy)return;
+  if(!owner||owner!==currentAccountId||cloudBusy||sharedChecking)return;
   const active=readingOwner===owner&&progressKey(selected)===key;
   if(active)saveReading();
   // Keep the current chunk position, but stop playback of a book removed from the list.
@@ -1058,7 +1058,7 @@ function makeContinuingCard(owner,key){
   return {node,title,position,bar,button,dismiss,image,fallback};
 }
 function updateResumeButtons(){
-  for(const card of continuingCards.values()){card.button.disabled=cloudBusy;card.dismiss.disabled=cloudBusy}
+  for(const card of continuingCards.values()){card.button.disabled=cloudBusy||sharedChecking;card.dismiss.disabled=cloudBusy||sharedChecking}
 }
 function showLastReading(){
   const owner=currentAccountId,list=$('continuingBooks'),more=$('continuingMore');
@@ -1739,20 +1739,86 @@ let cloudOffset = 0, cloudTotal = 0, cloudState = '', cloudBusy = false;
 let cloudConnected = false, cloudChecked = false, cloudGeneration = 0;
 let cloudController = null;
 const cloudCache = new Map();
+// The shared mode is discovered using a signed-in request; authorization and folder scope
+// are enforced independently by the read-only server function, not by these UI settings.
+let cloudShared=false, sharedRoot='', sharedChecking=false, sharedCheckGeneration=0;
+let sharedStatusController=null;
+function cloudRootPath(){return cloudShared?sharedRoot:'disk:/'}
+function sharedPathAllowed(path){return typeof path==='string'&&!!sharedRoot&&(path===sharedRoot||path.startsWith(sharedRoot+'/'))}
+function cloudFolderStack(folder){
+  const root=cloudRootPath();
+  if(folder===root)return [];
+  const prefix=root.endsWith('/')?root:root+'/';
+  if(!folder.startsWith(prefix))return [];
+  const parts=folder.slice(prefix.length).split('/').filter(Boolean);
+  return parts.map((_,i)=>i===0?root:prefix+parts.slice(0,i).join('/'));
+}
+function updateCloudMode(){
+  $('localTab').hidden=cloudShared;
+  $('cloudTab').textContent=cloudShared?'☁ Ortak Kitaplık':'☁ Yandex Disk';
+  if(!cloudShared&&isPhoneLayout())$('localTab').textContent='Cihazım';
+  $('cloudHeading').textContent=cloudShared?'Ortak Kitaplık':'Yandex Disk';
+  $('cloudNote').textContent=cloudShared
+    ?'Paylaşılan PDF ve EPUB kitaplarını okuyabilirsin. Dosyalar değiştirilmez; okuma kayıtların sana özel saklanır.'
+    :"Yalnızca PDF ve EPUB kitapları ve klasörler gösterilir. Kitapların Yandex Disk’te kalır; seçtiğin dosya okumak için geçici olarak tarayıcıya alınır.";
+  if(cloudShared)closeCode();
+  cloudControls();
+}
+async function detectSharedLibrary(owner){
+  if(!owner||owner!==currentAccountId)return;
+  sharedStatusController?.abort();
+  const controller=new AbortController();sharedStatusController=controller;
+  const generation=++sharedCheckGeneration;
+  sharedChecking=true;updateResumeButtons();cloudControls();
+  const timer=setTimeout(()=>controller.abort(),10000);
+  const current=()=>owner===currentAccountId&&generation===sharedCheckGeneration;
+  let pendingShared=false;
+  try{
+    const {data,error}=await supabaseClient.auth.getSession();
+    if(!current()||error||data.session?.user?.id!==owner)return;
+    const res=await fetch(SUPABASE_URL+'/functions/v1/ortak-kitaplik',{
+      method:'POST',headers:{'Content-Type':'application/json',apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:'Bearer '+data.session.access_token},
+      body:JSON.stringify({action:'status'}),signal:controller.signal,cache:'no-store'
+    });
+    if(!res.ok)throw Error('Ortak kitaplık durumu alınamadı.');
+    const result=await res.json();
+    if(!current())return;
+    if(result.shared===true&&typeof result.root==='string'&&result.root.startsWith('disk:/')&&result.root!=='disk:/'){
+      // A member starts in the shared folder without connecting their own Yandex account.
+      cloudShared=true;sharedRoot=result.root;cloudPath=sharedRoot;cloudStack=[];
+      cloudEntries=[];cloudCache.clear();cloudChecked=false;cloudConnected=false;cloudOffset=0;cloudTotal=0;
+      updateCloudMode();showLastReading();pendingShared=true;
+    }
+  }catch{
+    // A missing/newly deploying endpoint never grants access. Existing private mode
+    // remains usable for the owner and unlisted accounts.
+  }finally{
+    clearTimeout(timer);
+    if(current()){
+      sharedChecking=false;updateCloudMode();updateResumeButtons();
+      if(pendingShared){
+        switchLibrary('cloud',true);
+        listCloud(sharedRoot,[]);
+      }
+    }
+  }
+}
 
 function cloudStatus(message, error = false) {
   $('cloudStatus').textContent = message;
   $('cloudStatus').classList.toggle('error', error);
 }
 function cloudControls() {
-  $('cloudConnect').disabled = cloudBusy;
+  $('cloudConnect').hidden=cloudShared;
+  $('cloudConnect').disabled = cloudBusy || sharedChecking || cloudShared;
+  $('cloudTab').disabled=sharedChecking;
   $('cloudCodeButton').disabled = cloudBusy;
   $('cloudCancel').disabled = cloudBusy;
-  $('cloudRefresh').hidden = !cloudChecked && !cloudConnected;
+  $('cloudRefresh').hidden = !cloudShared && !cloudChecked && !cloudConnected;
   $('cloudConnect').textContent = cloudConnected ? 'Yeniden bağlan' : "Yandex'e bağlan";
   $('cloudBrowser').hidden = !cloudConnected;
-  $('cloudRefresh').disabled = cloudBusy;
-  $('cloudRoot').disabled = cloudBusy || cloudPath === 'disk:/';
+  $('cloudRefresh').disabled = cloudBusy || sharedChecking;
+  $('cloudRoot').disabled = cloudBusy || cloudPath === cloudRootPath();
   $('cloudBack').disabled = cloudBusy || cloudStack.length === 0;
   $('cloudMore').hidden = !cloudConnected || cloudOffset >= cloudTotal;
   $('cloudMore').disabled = cloudBusy;
@@ -1780,7 +1846,7 @@ async function callCloud(body, op, binary = false) {
   }
   let res;
   try {
-    res = await fetch(SUPABASE_URL + '/functions/v1/yandex-disk', {
+    res = await fetch(SUPABASE_URL + '/functions/v1/' + (cloudShared?'ortak-kitaplik':'yandex-disk'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1804,6 +1870,11 @@ async function callCloud(body, op, binary = false) {
   return binary ? await res.blob() : await res.json();
 }
 function cloudError(err) {
+  if(cloudShared){
+    if(err.code==='RECONNECT')cloudConnected=false;
+    cloudStatus(err.message||'Ortak kitaplık açılamadı. Kitaplık sahibine haber ver.',true);
+    return;
+  }
   if (err.code === 'NOT_CONNECTED' || /Önce Yandex Disk hesabınızı bağla/i.test(err.message)) {
     cloudConnected = false;
     cloudStatus("Yandex Disk henüz bağlı değil. Yandex'e bağlan düğmesine bas.");
@@ -1821,14 +1892,14 @@ function closeCode() {
   $('cloudCode').value = '';
 }
 function switchLibrary(source,skipInitialLoad=false) {
-  const isCloud = source === 'cloud';
+  const isCloud = cloudShared || source === 'cloud';
   $('cloudTab').setAttribute('aria-pressed', String(isCloud));
   $('localTab').setAttribute('aria-pressed', String(!isCloud));
   $('cloudPanel').hidden = !isCloud;
   $('localPanel').hidden = isCloud;
   $('globalSearch').value=$(isCloud?'cloudSearch':'search').value;
   $('globalSearch').placeholder=isCloud?'Bu klasörde ara…':'Kitap ara…';
-  if (isCloud && !skipInitialLoad && !cloudChecked && !cloudBusy && currentAccountId) listCloud('disk:/', []);
+  if (isCloud && !skipInitialLoad && !cloudChecked && !cloudBusy && !sharedChecking && currentAccountId) listCloud(cloudRootPath(), []);
 }
 function formatSize(bytes) {
   if (!Number.isFinite(Number(bytes)) || bytes == null) return '';
@@ -1879,12 +1950,13 @@ function renderCloud() {
     });
     target.append(row);
   }
-  $('cloudPath').textContent = cloudPath.replace(/^disk:\//, 'Diskim / ');
+  $('cloudPath').textContent = cloudShared?'Ortak Kitaplık'+cloudPath.slice(sharedRoot.length).replaceAll('/',' / '):cloudPath.replace(/^disk:\//, 'Diskim / ');
   cloudControls();
 }
 
 async function listCloud(path = cloudPath, stack = cloudStack, append = false) {
-  if (cloudBusy || !currentAccountId) return;
+  if (cloudBusy || sharedChecking || !currentAccountId) return;
+  if(cloudShared&&!sharedPathAllowed(path))return;
   const op = newCloudOperation();
   const offset = append ? cloudOffset : 0;
   setCloudBusy(true); cloudStatus('Klasör okunuyor…');
@@ -1893,7 +1965,7 @@ async function listCloud(path = cloudPath, stack = cloudStack, append = false) {
     if (!validOperation(op)) return;
     if (!Array.isArray(result.items)) throw new Error('Yandex dosya listesi alınamadı.');
     const items = result.items.filter(item => typeof item.name === 'string' &&
-      typeof item.path === 'string' && item.path.startsWith('disk:/') &&
+      typeof item.path === 'string' && item.path.startsWith('disk:/') && (!cloudShared||sharedPathAllowed(item.path)) &&
       (item.type === 'dir' || /\.(pdf|epub)$/i.test(item.name)));
     cloudPath = path; cloudStack = [...stack];
     if (!append) { cloudEntries = []; $('cloudSearch').value = ''; $('globalSearch').value=''; }
@@ -1903,7 +1975,7 @@ async function listCloud(path = cloudPath, stack = cloudStack, append = false) {
     cloudOffset = offset + (Number(result.limit) || 100);
     cloudConnected = true;
     closeCode();
-    cloudStatus('Yandex Disk bağlı. ' + cloudEntries.length + ' klasör ve kitap gösteriliyor.');
+    cloudStatus((cloudShared?'Ortak kitaplık bağlı. ':'Yandex Disk bağlı. ') + cloudEntries.length + ' klasör ve kitap gösteriliyor.');
     renderCloud();
   } catch (err) {
     if (validOperation(op)) cloudError(err);
@@ -1912,7 +1984,7 @@ async function listCloud(path = cloudPath, stack = cloudStack, append = false) {
   }
 }
 $('cloudConnect').addEventListener('click', async () => {
-  if (cloudBusy || !currentAccountId) return;
+  if (cloudShared || sharedChecking || cloudBusy || !currentAccountId) return;
   const op = newCloudOperation();
   closeCode(); setCloudBusy(true); cloudStatus('Yandex izin sayfası hazırlanıyor…');
   try {
@@ -1936,7 +2008,7 @@ $('cloudCancel').onclick = () => {
 };
 $('cloudCodeForm').addEventListener('submit', async event => {
   event.preventDefault();
-  if (!cloudState || cloudBusy || !currentAccountId) return;
+  if (cloudShared || sharedChecking || !cloudState || cloudBusy || !currentAccountId) return;
   const code = $('cloudCode').value.trim();
   if (!code || code.length > 256 || /\s/.test(code)) { cloudStatus('Yandex onay kodunun tamamını boşluksuz gir.', true); return; }
   const op = newCloudOperation();
@@ -1959,7 +2031,8 @@ $('cloudCodeForm').addEventListener('submit', async event => {
   }
 });
 async function openCloudBook(item,forceDownload=false) {
-  if (cloudBusy || !currentAccountId) return;
+  if (cloudBusy || sharedChecking || !currentAccountId) return;
+  if(cloudShared&&!sharedPathAllowed(item.path))return;
   const key = item.path + '|' + (item.modified || '') + '|' + (item.size || '');
   if (!forceDownload && cloudCache.has(key)) {
     choose(cloudCache.get(key));
@@ -1996,10 +2069,11 @@ async function openCloudBook(item,forceDownload=false) {
   } finally { if (validOperation(op)) setCloudBusy(false); }
 }
 async function resumeReadingRecord(key,owner){
-  if(!owner||owner!==currentAccountId||cloudBusy)return;
+  if(!owner||owner!==currentAccountId||cloudBusy||sharedChecking)return;
   const r=storedProgress(owner,key);
   if(!r||r.finished||r.continueHidden)return;
   const item=r.cloud;
+  if(cloudShared&&(!item||!sharedPathAllowed(item.path)))return;
   if(!item){
     const book=library.find(b=>b.progressKey===key);
     if(book){
@@ -2026,16 +2100,15 @@ async function resumeReadingRecord(key,owner){
   if(currentAccountId!==owner||!opened)return;
   if(selected?.progressKey===key){
     speak();
-    const folders=item.path.slice(6).split('/').slice(0,-1);
-    const folder='disk:/'+folders.join('/');
-    const stack=folders.map((_,i)=>'disk:/'+folders.slice(0,i).join('/'));
-    await listCloud(folder,stack);
+    const slash=item.path.lastIndexOf('/');
+    const folder=slash<=5?'disk:/':item.path.slice(0,slash);
+    await listCloud(folder,cloudFolderStack(folder));
   }
 }
 $('localTab').onclick = () => switchLibrary('local');
 $('cloudTab').onclick = () => switchLibrary('cloud');
 $('cloudRefresh').onclick = () => listCloud();
-$('cloudRoot').onclick = () => listCloud('disk:/', []);
+$('cloudRoot').onclick = () => listCloud(cloudRootPath(), []);
 $('cloudBack').onclick = () => {
   if (cloudStack.length) listCloud(cloudStack[cloudStack.length-1], cloudStack.slice(0,-1));
 };
@@ -2043,11 +2116,12 @@ $('cloudMore').onclick = () => listCloud(cloudPath, cloudStack, true);
 $('cloudSearch').oninput = renderCloud;
 
 function clearAccountLibrary() {
+  sharedStatusController?.abort();sharedCheckGeneration++;sharedChecking=false;cloudShared=false;sharedRoot='';
   cloudController?.abort(); cloudGeneration++;
   cloudBusy = false; updateResumeButtons(); cloudConnected = false; cloudChecked = false; cloudPath = 'disk:/';
   cloudStack = []; cloudEntries = []; cloudOffset = 0; cloudTotal = 0; cloudCache.clear();
   closeCode(); $('cloudItems').replaceChildren(); $('cloudSearch').value = '';
-  cloudControls(); cloudStatus("Yandex Disk hesabını bağlayarak kitaplarını açabilirsin.");
+  updateCloudMode(); cloudStatus("Yandex Disk hesabını bağlayarak kitaplarını açabilirsin.");
   saveReading();cancelReading(); library = []; selected = null; units = []; chunks = []; chunkIndex = 0;
   clearReadingSelection();
   unitIndex = 0; currentCharIndex = 0; isPaused = false;
@@ -2063,9 +2137,10 @@ function clearAccountLibrary() {
   setStatus('Kitap seçtiğinde sesli okumayı başlatabilirsin.');
   switchLibrary('local');
   startReadingSync(currentAccountId);
+  detectSharedLibrary(currentAccountId);
 }
 document.addEventListener('library-account-changed', clearAccountLibrary);
-render(); cloudControls(); showLastReading(); initDesignNavigation(); startReadingSync(currentAccountId);
+render(); cloudControls(); showLastReading(); initDesignNavigation(); startReadingSync(currentAccountId); detectSharedLibrary(currentAccountId);
 
 </script>
 <script>
