@@ -199,6 +199,12 @@ button:not(:disabled):hover{filter:brightness(.96)}
 .last-reading-cover img{width:100%;height:100%;object-fit:contain}
 .last-reading-content{flex:1;min-width:0}
 .last-reading strong{font:700 16px/1.35 Georgia,serif;overflow-wrap:anywhere}
+.continuing-card-heading{display:flex;align-items:flex-start;gap:5px}
+.continuing-card-heading strong{flex:1;min-width:0}
+.last-reading .dismiss-book-button{flex:0 0 27px;width:27px;height:27px;margin:-3px -3px 0 0;padding:0;display:grid;place-items:center;border-radius:7px;background:var(--subtle);color:var(--plum);font:500 23px/1 system-ui,sans-serif}
+.last-reading .dismiss-book-button:hover,.last-reading .dismiss-book-button:focus-visible{background:var(--plum);color:white}
+@media(max-width:600px){.last-reading .dismiss-book-button{flex-basis:44px;width:44px;height:44px}}
+
 .last-reading .note{font-size:12px;margin:5px 0 8px}
 .last-reading-progress{height:6px;background:var(--subtle);border-radius:8px;overflow:hidden;margin:6px 0 10px}
 #continuingBooks{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
@@ -662,6 +668,7 @@ function choose(b){
   selected=b;units=b.units&&b.units.length?b.units:[{label:'Metin',text:b.text}];
   unitIndex=0;$('lang').value=b.lang;updateLanguage();
   const saved=restoreBookPosition(b);
+  if(saved?.continueHidden&&!saved.finished)setContinueHidden(currentAccountId,progressKey(b),false);
   $('bookTitle').textContent=displayBookTitle(b);$('bookAuthor').textContent=b.author||'Sesli okumaya hazır';
   $('cover').innerHTML=b.cover?'<img src="'+b.cover+'" alt="Kitap kapağı" style="width:100%;height:100%;object-fit:contain">':'📚<br><span style="font-size:16px">'+escapeHtml(b.name)+'</span>';
   for(const id of ['play','stop','back','pageSelect','jumpPage'])$(id).disabled=false;
@@ -1001,8 +1008,33 @@ let continuingOwner=null,continuingExpanded=false;
 const continuingCards=new Map();
 function continuingRecords(owner){
   if(!owner)return [];
-  return readLocalRecords(owner).filter(record=>!record.finished)
+  return readLocalRecords(owner).filter(record=>!record.finished&&!record.continueHidden)
     .sort((a,b)=>b.updated-a.updated||a.key.localeCompare(b.key));
+}
+// Hiding is a preference on the existing reading record, not a deletion.
+function setContinueHidden(owner,key,hidden){
+  if(!owner||owner!==currentAccountId)return false;
+  const previous=storedProgress(owner,key);
+  if(!previous||previous.finished)return false;
+  if((previous.continueHidden===true)===hidden)return true;
+  const record={...previous,continueHidden:hidden,updated:Math.max(Date.now(),Number(previous.updated||0)+1)};
+  try{localStorage.setItem(progressStorageKey(owner,key),JSON.stringify(record))}
+  catch{alert('Liste değişikliği kaydedilemedi. Tarayıcı depolama alanını kontrol edip tekrar dene.');return false}
+  enqueueReadingSync(owner,record);
+  showLastReading();
+  return true;
+}
+function dismissContinuingBook(owner,key){
+  if(!owner||owner!==currentAccountId||cloudBusy)return;
+  const active=readingOwner===owner&&progressKey(selected)===key;
+  if(active)saveReading();
+  // Keep the current chunk position, but stop playback of a book removed from the list.
+  if(!setContinueHidden(owner,key,true))return;
+  if(active){
+    cancelReading();isPaused=false;readingActivity=false;
+    $('play').textContent='▶ Devam et';
+    setStatus('Kitap listeden çıkarıldı. Kaldığın yer kayıtlı.');
+  }
 }
 function makeContinuingCard(owner,key){
   const node=document.createElement('article');node.className='last-reading-card';
@@ -1011,17 +1043,22 @@ function makeContinuingCard(owner,key){
   const image=document.createElement('img');image.alt='';image.hidden=true;
   cover.append(fallback,image);
   const content=document.createElement('div');content.className='last-reading-content';
+  const heading=document.createElement('div');heading.className='continuing-card-heading';
   const title=document.createElement('strong');
+  const dismiss=document.createElement('button');dismiss.type='button';dismiss.className='dismiss-book-button';dismiss.textContent='×';
+  dismiss.title='Devam listesinden çıkar (kaldığın yer saklanır)';
+  dismiss.onclick=()=>dismissContinuingBook(owner,key);
+  heading.append(title,dismiss);
   const position=document.createElement('div');position.className='note';
   const progress=document.createElement('div');progress.className='last-reading-progress';progress.setAttribute('aria-hidden','true');
   const bar=document.createElement('div');bar.className='last-reading-progress-fill';progress.appendChild(bar);
   const button=document.createElement('button');button.type='button';button.className='resume-book-button';
   button.onclick=()=>{if(owner===currentAccountId)resumeReadingRecord(key,owner)};
-  content.append(title,position,progress,button);node.append(cover,content);
-  return {node,title,position,bar,button,image,fallback};
+  content.append(heading,position,progress,button);node.append(cover,content);
+  return {node,title,position,bar,button,dismiss,image,fallback};
 }
 function updateResumeButtons(){
-  for(const card of continuingCards.values())card.button.disabled=cloudBusy;
+  for(const card of continuingCards.values()){card.button.disabled=cloudBusy;card.dismiss.disabled=cloudBusy}
 }
 function showLastReading(){
   const owner=currentAccountId,list=$('continuingBooks'),more=$('continuingMore');
@@ -1038,6 +1075,7 @@ function showLastReading(){
     if(!card){card=makeContinuingCard(owner,r.key);continuingCards.set(r.key,card)}
     const title=r.title||displayBookTitle(r);
     card.title.textContent=title;card.title.title=r.name;
+    card.dismiss.setAttribute('aria-label',title+' — devam listesinden çıkar (kaldığın yer saklanır)');
     card.position.textContent=readingRecordLabel(r);
     card.bar.style.width=Math.max(0,Math.min(100,Number(r.percent)||0))+'%';
     const src=knownBookCover(owner,r.key,r.cloud?.modified);
@@ -1066,7 +1104,7 @@ function readingNotice(text,failed=false){
   el.hidden=!text;el.textContent=text;
   el.classList.toggle('save-failed',failed);
 }
-function saveReading(forceActivity=false){
+function saveReading(forceActivity=false,showInContinue=false){
   if(!selected||!readingOwner||!readingTracked||!units.length||!progressKey(selected))return;
   const state=positionFingerprint();
   if(!forceActivity&&state===readingSnapshot)return;
@@ -1078,7 +1116,7 @@ function saveReading(forceActivity=false){
     key,signature:contentSignature(selected),name:selected.name,title:displayBookTitle(selected),author:selected.author||'',type:selected.type,
     unit:unitIndex,chunk:chunkIndex,chunkCount:chunks.length,offset,total:units.length,
     lang:$('lang').value,percent,finished:readingFinished,updated:Math.max(Date.now(),Number(previous?.updated||0)+1),
-    cloud:selected.cloudItem||null
+    cloud:selected.cloudItem||null,continueHidden:!showInContinue&&previous?.continueHidden===true
   };
   try{
     localStorage.setItem(progressStorageKey(readingOwner,key),JSON.stringify(record));
@@ -1126,7 +1164,7 @@ function restoreBookPosition(book){
 }
 function beginTrackedReading(){
   readingTracked=true;readingFinished=false;readingActivity=true;
-  saveReading(true);
+  saveReading(true,true);
 }
 function finishTrackedReading(){
   readingTracked=true;readingFinished=true;readingActivity=true;
@@ -1171,7 +1209,7 @@ function syncRecord(r){
     title:bounded(r.title,200),author:bounded(r.author,200),type:r.type,
     unit:r.unit,chunk:r.chunk,chunkCount:r.chunkCount,offset:Math.max(0,Math.floor(Number(r.offset)||0)),total:r.total,
     lang:['tr-TR','en-US','nl-NL'].includes(r.lang)?r.lang:'tr-TR',
-    percent:Math.max(0,Math.min(100,r.percent)),finished:r.finished,updated:r.updated,cloud
+    percent:Math.max(0,Math.min(100,r.percent)),finished:r.finished,updated:r.updated,cloud,continueHidden:r.continueHidden===true
   };
 }
 function readLocalRecords(owner){
@@ -1960,7 +1998,7 @@ async function openCloudBook(item,forceDownload=false) {
 async function resumeReadingRecord(key,owner){
   if(!owner||owner!==currentAccountId||cloudBusy)return;
   const r=storedProgress(owner,key);
-  if(!r||r.finished)return;
+  if(!r||r.finished||r.continueHidden)return;
   const item=r.cloud;
   if(!item){
     const book=library.find(b=>b.progressKey===key);
